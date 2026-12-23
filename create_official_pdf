@@ -1,0 +1,149 @@
+def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
+                        subject: str, items_json: str, note_text: str,
+                        original_price: float, discount_amount: float,
+                        doc_type: str = "INVOICE",
+                        client_address: str = "") -> str:
+    
+    # ... (保留原有的中文检测、JSON 解析、文件名生成逻辑) ...
+    # [此处省略前 20 行不变，直接从 try: items = json.loads... 开始接]
+    
+    try:
+        items = json.loads(items_json) if isinstance(items_json, str) else items_json
+        if not isinstance(items, list): items = [items]
+    except: items = [{"title": "Works", "details": ["Completed"], "amount": 0}]
+
+    safe_client = "".join(c for c in client_name if c.isalnum() or c in (" ", "_")).rstrip()
+    filename = f"/tmp/{doc_no}_{safe_client.replace(' ', '_')}.pdf"
+
+    doc = SimpleDocTemplate(filename, pagesize=A4, rightMargin=40, leftMargin=40, topMargin=40, bottomMargin=40)
+    story = []
+    styles = getSampleStyleSheet()
+    
+    # ... (保留原有的样式定义 company_name_style 等) ...
+    # [此处省略样式定义，保持您原有的代码]
+
+    inv_date = datetime.now()
+    due_days = 14 if doc_type.upper() == "QUOTATION" else 7
+    due_date = inv_date + timedelta(days=due_days)
+    inv_str = _format_date_ordinal(inv_date)
+    due_str = _format_date_ordinal(due_date)
+    
+    is_invoice = (doc_type.upper() == "INVOICE")
+    doc_title = "INVOICE" if is_invoice else "QUOTATION"
+
+    # ========== 1. 页眉 ==========
+    story.append(Paragraph("<b>CIVEXA CONSTRUCTION</b>", company_name_style))
+    story.append(Paragraph("(003666333-A) | CIDB-Registered Contractor", address_style))
+    story.append(Paragraph("48, Jalan Nuri 7/5, Kota Damansara, 47810 Petaling Jaya, Selangor Darul Ehsan.", address_style))
+    story.append(Paragraph("Tel: 012-208 5595 | Email: civexa2@gmail.com", address_style))
+    story.append(Spacer(1, 15))
+
+    # ========== 2. 单据标题 & 信息区 ==========
+    story.append(Paragraph(f"<b>{doc_title}</b>", doc_title_style))
+
+    bill_to_lines = ["<b>BILL TO:</b>", f"<b>{client_name}</b>"]
+    if client_address: bill_to_lines.append(client_address)
+    if client_attn and client_attn.strip().lower() != client_name.strip().lower():
+        bill_to_lines.append(f"Attn: {client_attn}")
+    
+    meta_left = "<br/>".join(bill_to_lines)
+    meta_right = f"<b>{doc_title} INFO:</b><br/>No: <b>{doc_no}</b><br/>Date: {inv_str}<br/>{'Due Date: ' + due_str if is_invoice else 'Valid Until: ' + due_str}"
+
+    meta_data = [[Paragraph(meta_left, body_style), Paragraph(meta_right, right_info_style)]]
+    mt = Table(meta_data, colWidths=[250, 250])
+    mt.setStyle(TableStyle([
+        ('BACKGROUND', (0,0), (-1,-1), colors.HexColor("#F8FAFC")), 
+        ('BOX', (0,0), (-1,-1), 0.5, colors.HexColor("#E2E8F0")),  
+        ('VALIGN', (0,0), (-1,-1), 'TOP'), ('TOPPADDING', (0,0), (-1,-1), 8), ('BOTTOMPADDING', (0,0), (-1,-1), 8),
+    ]))
+    story.append(mt)
+    story.append(Spacer(1, 15))
+
+    # ========== 3. 工程范围 ==========
+    story.append(Paragraph(f"<b>SUBJECT:</b> {subject}", bold_body_style))
+    story.append(Spacer(1, 10))
+
+    # ========== 4. 专业表格 (修复：统一显示金额) ==========
+    # 表头
+    header_style = ParagraphStyle("TH", parent=body_style, fontName=BOLD_FONT, textColor=colors.white, alignment=1)
+    rows = [[
+        Paragraph("<b>NO.</b>", header_style),
+        Paragraph("<b>DESCRIPTION OF WORKS</b>", header_style),
+        Paragraph("<b>AMOUNT (RM)</b>", header_style)
+    ]]
+    
+    total = 0
+    for idx, item in enumerate(items, 1):
+        title = item.get('title') or item.get('name') or ''
+        details = item.get('details') or []
+        if isinstance(details, str): details = [details]
+        amount = item.get('amount', 0)
+        total += amount
+        
+        desc_html = f"<b>{title}</b>"
+        if details:
+            desc_html += "<br/><font size=8 color='#555555'>" + "<br/>".join(f"- {line}" for line in details) + "</font>"
+        
+        rows.append([
+            Paragraph(str(idx), body_style),
+            Paragraph(desc_html, body_style),
+            Paragraph(f"{amount:,.2f}" if amount > 0 else "-", right_amount_style)
+        ])
+
+    wt = Table(rows, colWidths=[40, 360, 100], repeatRows=1)
+    wt.setStyle(TableStyle([
+        ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#1A365D")), # 深蓝表头
+        ('TEXTCOLOR', (0,0), (-1,0), colors.white),
+        ('GRID', (0,0), (-1,-1), 0.5, colors.HexColor("#CBD5E0")),
+        ('VALIGN', (0,0), (-1,-1), 'TOP'),
+        ('TOPPADDING', (0,0), (-1,-1), 8), ('BOTTOMPADDING', (0,0), (-1,-1), 8),
+        ('ROWBACKGROUNDS', (0,1), (-1,-1), [colors.white, colors.HexColor("#F8FAFC")]), # 斑马纹
+    ]))
+    story.append(wt)
+    story.append(Spacer(1, 15))
+
+    # ========== 5. 价格汇总 ==========
+    final_total = original_price if original_price > 0 else total
+    calc_data = [
+        [Paragraph("Subtotal:", body_style), Paragraph(f"RM {final_total:,.2f}", right_amount_style)],
+    ]
+    if discount_amount > 0:
+        calc_data.append([Paragraph("Less: Discount:", body_style), Paragraph(f"(RM {discount_amount:,.2f})", right_amount_style)])
+    
+    net_total = final_total - discount_amount
+    calc_data.append([Paragraph("<b>TOTAL:</b>", bold_body_style), Paragraph(f"<b>RM {net_total:,.2f}</b>", total_style)])
+    
+    ct = Table(calc_data, colWidths=[350, 150])
+    ct.setStyle(TableStyle([
+        ('LINEABOVE', (0,0), (-1,0), 0.5, colors.HexColor("#CBD5E0")),
+        ('LINEBELOW', (0,-1), (-1,-1), 1.5, colors.HexColor("#1A365D")), 
+        ('TOPPADDING', (0,0), (-1,-1), 6), ('BOTTOMPADDING', (0,0), (-1,-1), 6),
+    ]))
+    story.append(ct)
+    story.append(Spacer(1, 20))
+
+    # ========== 6. 条款 & 签名栏 (新增) ==========
+    story.append(Paragraph("<b>TERMS & CONDITIONS</b>", section_header_style))
+    if is_invoice:
+        terms = ["Payment due within 7 days.", "Late payment may result in work suspension.", "All works completed as per agreed specifications."]
+    else:
+        terms = ["50% deposit upon acceptance; 50% upon completion.", "Prices valid for 14 days.", "12 months workmanship warranty."]
+    for t in terms:
+        story.append(Paragraph(f"• {t}", terms_style))
+    
+    story.append(Spacer(1, 30))
+    # 签名栏
+    sig_data = [
+        [Paragraph("<b>Prepared By:</b><br/><br/><br/>____________________<br/>CIVEXA CONSTRUCTION", body_style), 
+         Paragraph("<b>Accepted By:</b><br/><br/><br/>____________________<br/>Client Signature", body_style)]
+    ]
+    sig_table = Table(sig_data, colWidths=[250, 250])
+    sig_table.setStyle(TableStyle([('VALIGN', (0,0), (-1,-1), 'TOP')]))
+    story.append(sig_table)
+
+    # ========== 7. 页脚 ==========
+    story.append(Spacer(1, 20))
+    story.append(Paragraph("Thank You For Your Business! | Page 1", footer_style))
+
+    doc.build(story)
+    return filename
