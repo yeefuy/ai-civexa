@@ -1,16 +1,180 @@
+import os
+import json
+import time
+import re
+import psycopg2
+import psycopg2.extras
+from datetime import datetime, timedelta
+from groq import Groq
+from reportlab.lib.pagesizes import A4
+from reportlab.lib import colors
+from reportlab.lib.units import mm
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+
+# ================= Groq 客户端初始化 =================
+client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
+
+# ================= Supabase 数据库配置 =================
+DB_CONFIG = {
+    'host': os.environ.get("DB_HOST", "db.vnpalwldlobrdmyyjrxf.supabase.co"),
+    'port': int(os.environ.get("DB_PORT", 5432)),
+    'database': os.environ.get("DB_NAME", "postgres"),
+    'user': os.environ.get("DB_USER", "postgres"),
+    'password': os.environ.get("DB_PASSWORD", "")
+}
+
+def get_db_conn():
+    if not DB_CONFIG['password']: return None
+    try: return psycopg2.connect(**DB_CONFIG)
+    except Exception as e:
+        print(f"DB Error: {e}")
+        return None
+
+# ================= 字体注册 =================
+REG_FONT, BOLD_FONT = "Helvetica", "Helvetica-Bold"
+if os.environ.get("USE_CJK_FONT", "0") == "1":
+    try:
+        pdfmetrics.registerFont(TTFont("WQY", "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", subfontIndex=0))
+        REG_FONT, BOLD_FONT = "WQY", "WQY"
+    except Exception: pass
+
+# ================= 企业规范 =================
+COMPANY_KNOWLEDGE = """
+【企业官方资讯】
+- 公司名称：CIVEXA CONSTRUCTION
+- 资质与注册：(003666333-A) | CIDB-Registered Contractor
+- 公司地址：48, Jalan Nuri 7/5, Kota Damansara, 47810 Petaling Jaya, Selangor Darul Ehsan.
+- 联系方式：Tel: 012-208 5595 | Email: civexa2@gmail.com
+- 收款银行：Maybank | Account Name: CIVEXA CONSTRUCTION | Account No: 5142-0890-0031
+
+【单据排版规范】
+- 编号格式：发票 INV-xxxxx，估价单 QT-xxxxx。
+- 日期格式：序数+完整月份，例 18th November 2026。
+- 期限：发票 Due Date 为 7 天内；估价单 Valid Until 为 14 天内。
+- 折扣标签：必须 "Loyal Customer Discount" 或 "Valued Returning Customer Discount"。
+"""
+
+def _format_date_ordinal(d: datetime) -> str:
+    day = d.day
+    suffix = "th" if day % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+    return f"{day}{suffix} {d.strftime('%B')} {d.year}"
+
+# ================= 数据库工具 =================
+def get_next_doc_no(doc_type: str) -> str:
+    conn = get_db_conn()
+    if not conn: return "⚠️ DB connection failed."
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT doc_no FROM invoice_ledger WHERE doc_type = %s ORDER BY id DESC LIMIT 1", (doc_type,))
+        result = cursor.fetchone()
+        if result:
+            last_no = result[0]
+            match = re.search(r'(\d+)$', last_no)
+            if match:
+                num = int(match.group(1)) + 1
+                prefix = last_no[:match.start()]
+                return f"✅ Next number: {prefix}{str(num).zfill(len(match.group(1)))}"
+        # 默认编号格式修复
+        return f"✅ Next number: {'INV-10001' if doc_type == 'INVOICE' else 'QT-2026-001'}"
+    except Exception as e: return f"⚠️ Query failed: {e}"
+    finally:
+        if conn: conn.close()
+
+def check_doc_status(doc_no: str) -> str:
+    conn = get_db_conn()
+    if not conn: return "⚠️ DB connection failed."
+    try:
+        cursor = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        cursor.execute("SELECT * FROM invoice_ledger WHERE doc_no = %s", (doc_no,))
+        result = cursor.fetchone()
+        if result:
+            return f"⚠️ Warning: {doc_no} already exists ({result['doc_type']}) for {result['client_name']}, RM {result['total_amount']}."
+        return f"✅ Confirmed: {doc_no} is available."
+    except Exception as e: return f"⚠️ Query failed: {e}"
+    finally:
+        if conn: conn.close()
+
+def register_doc(doc_no: str, doc_type: str, client_name: str, total_amount: float) -> str:
+    conn = get_db_conn()
+    if not conn: return "⚠️ DB connection failed."
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """INSERT INTO invoice_ledger (doc_no, doc_type, client_name, client_attn, subject, original_price, discount_amount, total_amount, pdf_path)
+               VALUES (%s, %s, %s, '', '', 0, 0, %s, '')""",
+            (doc_no, doc_type, client_name, total_amount)
+        )
+        conn.commit()
+        return f"✅ Registered {doc_no} ({doc_type}) for {client_name}, RM {total_amount}. Number LOCKED."
+    except Exception as e: return f"⚠️ Registration failed: {e}"
+    finally:
+        if conn: conn.close()
+
+# ================= 市场价引擎 (新增) =================
+# ⚠️ 这些是行业参考区间，您必须用【自己过去的真实成交价】校准！
+MARKET_RATES = {
+    "bathroom_waterproofing": {"unit":"lot",   "min":800,  "typical":1200, "max":1800},
+    "tile_installation":      {"unit":"sqft",  "min":10,   "typical":15,   "max":22},
+    "metal_deck_roofing":     {"unit":"sqft",  "min":12,   "typical":18,   "max":25},
+    "plumbing_repair":        {"unit":"job",   "min":150,  "typical":300,  "max":600},
+    "painting":               {"unit":"sqft",  "min":2.5,  "typical":4,    "max":6},
+    "debris_removal":         {"unit":"trip",  "min":300,  "typical":500,  "max":900},
+    "plaster_ceiling":        {"unit":"sqft",  "min":7,    "typical":11,   "max":16},
+    "kitchen_cabinet":        {"unit":"ft_run","min":400,  "typical":700,  "max":1200},
+    "door_window":            {"unit":"set",   "min":800,  "typical":1500, "max":3000},
+}
+
+def market_based_quote(work_type: str, qty: float, cost: float = 0) -> str:
+    """
+    市场价定价 + 成本底线校验。
+    work_type: 英文工程类型（匹配 MARKET_RATES 的 key）
+    qty: 数量（间/sqft/次，按表里的 unit）
+    cost: 可选，你的真实成本，用于"别亏本"校验
+    """
+    rate = MARKET_RATES.get(work_type)
+    if not rate:
+        # 表里没有 -> 退回成本法，但系数调高（覆盖老板利润）
+        if cost > 0:
+            price = round(cost * 1.8, 2)   # 成本 x1.8，确保老板有钱赚
+            return json.dumps({"status":"fallback_cost","quote":price,
+                "note":f"无市场价参考，按成本 x1.8 报 RM{price}，请人工核对"})
+        return json.dumps({"status":"unknown","note":"请提供工程类型或成本"})
+
+    quote = round(rate["typical"] * qty, 2)
+    floor = round(rate["min"] * qty, 2)
+    cap   = round(rate["max"] * qty, 2)
+
+    # 成本底线校验：市场价不能让你亏（至少留 40% 毛利覆盖老板成本）
+    warning = ""
+    if cost > 0 and quote < cost * 1.4:
+        new_quote = round(cost * 1.4, 2)
+        warning = f"⚠️ 市场价 RM{quote} 低于你的成本底线(成本RM{cost}x1.4=RM{new_quote})，已自动上调至 RM{new_quote}"
+        quote = new_quote
+
+    return json.dumps({
+        "status":"success","work_type":work_type,"unit":rate["unit"],
+        "quote":quote,"market_range":f"RM{floor}~{cap}",
+        "typical_unit_price":rate["typical"],"warning":warning
+    })
+
+# ================= PDF 生成工具 (修复版：金额列显示 + 签名栏) =================
 def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
                         subject: str, items_json: str, note_text: str,
                         original_price: float, discount_amount: float,
                         doc_type: str = "INVOICE",
                         client_address: str = "") -> str:
     
-    # ... (保留原有的中文检测、JSON 解析、文件名生成逻辑) ...
-    # [此处省略前 20 行不变，直接从 try: items = json.loads... 开始接]
-    
+    _check_text = (subject or "") + (note_text or "") + str(items_json)
+    if re.search(r'[\u4e00-\u9fff]', _check_text):
+        return "⚠️ CHINESE DETECTED: Abort. Translate to English first."
+
     try:
         items = json.loads(items_json) if isinstance(items_json, str) else items_json
         if not isinstance(items, list): items = [items]
-    except: items = [{"title": "Works", "details": ["Completed"], "amount": 0}]
+    except: items = [{"title": "Works", "details": ["Completed"], "amount": original_price}]
 
     safe_client = "".join(c for c in client_name if c.isalnum() or c in (" ", "_")).rstrip()
     filename = f"/tmp/{doc_no}_{safe_client.replace(' ', '_')}.pdf"
@@ -19,8 +183,47 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
     story = []
     styles = getSampleStyleSheet()
     
-    # ... (保留原有的样式定义 company_name_style 等) ...
-    # [此处省略样式定义，保持您原有的代码]
+    # ========== 专业字体层级系统 ==========
+    company_name_style = ParagraphStyle("CompanyName", parent=styles["Normal"], 
+                                        fontName=BOLD_FONT, fontSize=20, alignment=1, 
+                                        textColor=colors.HexColor("#1A365D"), spaceAfter=10)
+    
+    address_style = ParagraphStyle("Address", parent=styles["Normal"], 
+                                   fontName=REG_FONT, fontSize=8, alignment=1, 
+                                   textColor=colors.HexColor("#666666"), spaceAfter=2, leading=10)
+    
+    doc_title_style = ParagraphStyle("DocTitle", parent=styles["Normal"], 
+                                     fontName=BOLD_FONT, fontSize=16, alignment=1, 
+                                     textColor=colors.HexColor("#2B6CB0"), spaceBefore=8, spaceAfter=8)
+    
+    section_header_style = ParagraphStyle("SectionHeader", parent=styles["Normal"], 
+                                          fontName=BOLD_FONT, fontSize=10, 
+                                          textColor=colors.HexColor("#1A365D"), spaceAfter=6)
+    
+    body_style = ParagraphStyle("Body", parent=styles["Normal"], 
+                                fontName=REG_FONT, fontSize=9, leading=12)
+    
+    right_info_style = ParagraphStyle("RightInfo", parent=body_style, alignment=2)
+    
+    bold_body_style = ParagraphStyle("BoldBody", parent=body_style, fontName=BOLD_FONT)
+    
+    right_amount_style = ParagraphStyle("RightAmount", parent=body_style, alignment=2)
+    
+    total_style = ParagraphStyle("Total", parent=body_style, 
+                                 fontName=BOLD_FONT, alignment=2, 
+                                 textColor=colors.HexColor("#1A365D"))
+    
+    small_note_style = ParagraphStyle("SmallNote", parent=styles["Normal"], 
+                                      fontName=REG_FONT, fontSize=7, 
+                                      textColor=colors.HexColor("#888888"), leading=9)
+    
+    terms_style = ParagraphStyle("Terms", parent=styles["Normal"], 
+                                 fontName=REG_FONT, fontSize=7.5, 
+                                 textColor=colors.HexColor("#666666"), leading=10, spaceAfter=3)
+    
+    footer_style = ParagraphStyle("Footer", parent=styles["Normal"], 
+                                  fontName=REG_FONT, fontSize=7, 
+                                  textColor=colors.HexColor("#AAAAAA"), alignment=1)
 
     inv_date = datetime.now()
     due_days = 14 if doc_type.upper() == "QUOTATION" else 7
@@ -64,7 +267,6 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
     story.append(Spacer(1, 10))
 
     # ========== 4. 专业表格 (修复：统一显示金额) ==========
-    # 表头
     header_style = ParagraphStyle("TH", parent=body_style, fontName=BOLD_FONT, textColor=colors.white, alignment=1)
     rows = [[
         Paragraph("<b>NO.</b>", header_style),
@@ -78,6 +280,11 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
         details = item.get('details') or []
         if isinstance(details, str): details = [details]
         amount = item.get('amount', 0)
+        
+        # 兜底逻辑：如果单项没给金额，用总价
+        if not amount and len(items) == 1 and original_price > 0:
+            amount = original_price
+            
         total += amount
         
         desc_html = f"<b>{title}</b>"
@@ -105,13 +312,14 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
     # ========== 5. 价格汇总 ==========
     final_total = original_price if original_price > 0 else total
     calc_data = [
-        [Paragraph("Subtotal:", body_style), Paragraph(f"RM {final_total:,.2f}", right_amount_style)],
+        [Paragraph("Sub-Total (RM):", body_style), Paragraph(f"RM {final_total:,.2f}", right_amount_style)],
+        [Paragraph("SST (0%):", body_style), Paragraph("RM 0.00", right_amount_style)],
     ]
     if discount_amount > 0:
-        calc_data.append([Paragraph("Less: Discount:", body_style), Paragraph(f"(RM {discount_amount:,.2f})", right_amount_style)])
+        calc_data.insert(1, [Paragraph("Less: Loyal Customer Discount:", body_style), Paragraph(f"(RM {discount_amount:,.2f})", right_amount_style)])
     
     net_total = final_total - discount_amount
-    calc_data.append([Paragraph("<b>TOTAL:</b>", bold_body_style), Paragraph(f"<b>RM {net_total:,.2f}</b>", total_style)])
+    calc_data.append([Paragraph("<b>TOTAL AMOUNT DUE:</b>", bold_body_style), Paragraph(f"<b>RM {net_total:,.2f}</b>", total_style)])
     
     ct = Table(calc_data, colWidths=[350, 150])
     ct.setStyle(TableStyle([
@@ -147,3 +355,195 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
 
     doc.build(story)
     return filename
+
+# ================= Tools 定义 =================
+tools_schema = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_next_doc_no",
+            "description": "Get next available doc number",
+            "parameters": {
+                "type": "object",
+                "properties": {"doc_type": {"type": "string", "enum": ["INVOICE", "QUOTATION"]}},
+                "required": ["doc_type"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_doc_status",
+            "description": "Check if doc exists",
+            "parameters": {
+                "type": "object",
+                "properties": {"doc_no": {"type": "string"}},
+                "required": ["doc_no"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "register_doc",
+            "description": "Register doc to DB",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "doc_no": {"type": "string"},
+                    "doc_type": {"type": "string", "enum": ["INVOICE", "QUOTATION"]},
+                    "client_name": {"type": "string"},
+                    "total_amount": {"type": "number"}
+                },
+                "required": ["doc_no", "doc_type", "client_name", "total_amount"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_official_pdf",
+            "description": "Generate PDF. ENGLISH ONLY.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "client_name": {"type": "string"},
+                    "client_attn": {"type": "string"},
+                    "client_address": {"type": "string", "description": "Client address. Displayed under client name in BILL TO section."},
+                    "doc_no": {"type": "string"},
+                    "subject": {"type": "string"},
+                    "items_json": {"type": "string", "description": "JSON array of items. Each item must have 'title', 'details' (array), and 'amount' (number)."},
+                    "note_text": {"type": "string"},
+                    "original_price": {"type": "number"},
+                    "discount_amount": {"type": "number"},
+                    "doc_type": {"type": "string", "enum": ["INVOICE", "QUOTATION"]}
+                },
+                "required": ["client_name", "client_attn", "doc_no", "subject", "items_json", "original_price", "discount_amount", "doc_type"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "market_based_quote",
+            "description": "Quote by MARKET PRICE (not cost). Input work_type+qty. Auto-checks cost floor.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "work_type": {"type": "string", "enum": list(MARKET_RATES.keys())},
+                    "qty": {"type": "number"},
+                    "cost": {"type": "number", "description": "Optional real cost, for loss-check"}
+                },
+                "required": ["work_type", "qty"]
+            }
+        }
+    }
+]
+
+AVAILABLE_FUNCTIONS = {
+    "get_next_doc_no": get_next_doc_no,
+    "check_doc_status": check_doc_status,
+    "register_doc": register_doc,
+    "create_official_pdf": create_official_pdf,
+    "market_based_quote": market_based_quote,
+}
+
+# ================= 总指挥 =================
+def run_multi_agent_system(user_message: str, force_mode: str = None, force_action: str = None):
+    mode_instruction = ""
+    if force_mode:
+        mode_instruction = f"【模式锁定】doc_type 必须是 '{force_mode}'。"
+    
+    action_instruction = ""
+    
+    if force_action == "REGISTER":
+        action_instruction = """
+        【最高指令：仅登记/补录】
+        1. 提取：doc_no, client_name, total_amount。
+        2. 自动判断 doc_type (INV=INVOICE, QT=QUOTATION)。
+        3. **只调用 `register_doc`**。严禁调用 `create_official_pdf`。
+        """
+    elif force_action == "SAMPLE":
+        action_instruction = """
+        【最高指令：生成排版样本 - 绝对禁止提问】
+        1. **严禁提问**，严禁要求用户提供信息。
+        2. **严禁调用 `check_doc_status` 和 `register_doc`**。
+        3. **必须立即调用 `create_official_pdf`**，使用以下虚拟数据：
+           - client_name: "Sample Client Sdn Bhd"
+           - client_attn: "Mr. Sample"
+           - client_address: "123, Jalan Sample, 12345 City, State"
+           - doc_no: "SAMPLE-001"
+           - doc_type: "INVOICE"
+           - subject: "Sample Layout Check - Repair Works"
+           - items_json: '[{"title": "Sample Work Item 1", "details": ["Detail A", "Detail B"], "amount": 900}, {"title": "Sample Work Item 2", "details": ["Detail C"], "amount": 100}]'
+           - original_price: 1000.00
+           - discount_amount: 100.00
+           - note_text: "This is a layout sample."
+        4. 回复："🎨 样本已生成。"
+        """
+
+    system_prompt = f"""你是企业级 AI 总管。
+{mode_instruction}
+{action_instruction}
+
+【最高强制规则】
+1. PDF 内容必须 100% 英文。
+2. 报价必须严格遵守 CIVEXA 规则：使用市场价，而非简单的成本加成。
+
+【工作流 - 一句话估价模式（强制执行）】
+当用户提到"报价/Quotation/估价"时，你【绝对禁止】直接生成 PDF！
+必须严格按以下顺序，缺一不可：
+
+1. 识别工程类型：从用户话语中映射到 work_type（如"浴室防水"=bathroom_waterproofing，"铺砖"=tile_installation）。
+2. 调用 market_based_quote：
+   传入 work_type, qty (数量), cost (可选，你的真实成本)。
+   → 工具会返回报价 JSON (含 quote, market_range, warning)。
+3. 调用 get_next_doc_no (doc_type=QUOTATION) 拿编号。
+4. 调用 create_official_pdf：
+   - 使用工具返回的 quote 作为 original_price。
+   - items_json 必须包含 amount 字段，例如：'[{{"title": "Bathroom Waterproofing", "details": ["Supply & Install"], "amount": {quote}}}]'
+5. 回复用户："✅ 估价单已生成，总价 RM {quote}。"
+
+【红线】如果 original_price 等于用户给的成本数字（没加价），说明你跳过了步骤 2，这是严重错误！
+
+【工作流 - 直接开票模式】
+当用户直接给总价时（如"开发票 RM 5000"）：
+1. 调用 get_next_doc_no。
+2. 构造 items: '[{{"title": "Lumpsum Works", "details": ["As discussed"], "amount": 5000}}]'。
+3. 调用 create_official_pdf。
+
+公司规范：
+{COMPANY_KNOWLEDGE}
+"""
+
+    messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_message}]
+    generated_pdf_path = None
+    _iter = 0
+    max_iter = 6
+
+    while _iter < max_iter:
+        _iter += 1
+        try:
+            response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=messages, tools=tools_schema, tool_choice="auto", temperature=0.2)
+        except Exception as e:
+            if "429" in str(e) or "rate" in str(e).lower():
+                time.sleep(5); continue
+            else: raise e
+
+        message = response.choices[0].message
+        if not message.tool_calls:
+            return message.content, generated_pdf_path
+
+        messages.append(message)
+        for tool_call in message.tool_calls:
+            function_name = tool_call.function.name
+            function_args = json.loads(tool_call.function.arguments)
+            function_response = AVAILABLE_FUNCTIONS[function_name](**function_args)
+            
+            if function_name == "create_official_pdf" and isinstance(function_response, str) and function_response.startswith("/tmp/"):
+                generated_pdf_path = function_response
+                return message.content, generated_pdf_path
+
+            messages.append({"tool_call_id": tool_call.id, "role": "tool", "name": function_name, "content": str(function_response)})
+            
+    return "⚠️ Max iterations reached.", generated_pdf_path
