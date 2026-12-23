@@ -22,22 +22,35 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
 
     NAVY_BLUE = colors.HexColor("#1A365D")
 
-    # ========== 1. 公司抬头（居中，像参考截图）==========
-    story.append(Paragraph("<b><font size=22 color='#1A365D'>CIVEXA CONSTRUCTION</font></b>", 
-                           ParagraphStyle('CompanyTitle', parent=styles['Normal'], alignment=1, spaceAfter=8)))
-    story.append(Paragraph("CIDB Registered Contractor | Reg: 003666333-A<br/>"
-                          "48, Jalan Nuri 7/5, Kota Damansara, 47810 Petaling Jaya, Selangor<br/>"
-                          "Email: civexa2@gmail.com | Tel: 012-208 5595",
-                          ParagraphStyle('CompanyInfo', parent=styles['Normal'], alignment=1, fontSize=9, 
-                                        textColor=colors.HexColor("#666666"), spaceAfter=20)))
+    # ========== 1. 公司抬头（深蓝底白字，宽松间距）==========
+    header_data = [[
+        Paragraph("<b><font size=24 color='white'>CIVEXA CONSTRUCTION</font></b>", 
+                  ParagraphStyle('CompanyTitle', parent=styles['Normal'], alignment=1, spaceAfter=10)),
+    ],[
+        Paragraph("<font size=9 color='white'>CIDB Registered Contractor | Reg: 003666333-A<br/>"
+                 "48, Jalan Nuri 7/5, Kota Damansara, 47810 Petaling Jaya, Selangor<br/>"
+                 "Email: civexa2@gmail.com | Tel: 012-208 5595</font>",
+                 ParagraphStyle('CompanyInfo', parent=styles['Normal'], alignment=1, spaceAfter=5))
+    ]]
+    header_table = Table(header_data, colWidths=[500])
+    header_table.setStyle(TableStyle([
+        ('BACKGROUND', (0,0), (-1,-1), NAVY_BLUE),
+        ('TEXTCOLOR', (0,0), (-1,-1), colors.white),
+        ('TOPPADDING', (0,0), (-1,-1), 20),
+        ('BOTTOMPADDING', (0,0), (-1,-1), 20),
+        ('LEFTPADDING', (0,0), (-1,-1), 20),
+        ('RIGHTPADDING', (0,0), (-1,-1), 20),
+    ]))
+    story.append(header_table)
+    story.append(Spacer(1, 30))
 
     # ========== 2. 单据标题（深蓝条）==========
     title_data = [[Paragraph(f"<b><font size=16 color='white'>{doc_type}</font></b>", styles['Normal'])]]
     title_table = Table(title_data, colWidths=[500])
     title_table.setStyle(TableStyle([('BACKGROUND', (0,0), (-1,-1), NAVY_BLUE), 
-                                      ('TOPPADDING', (0,0), (-1,-1), 8), 
-                                      ('BOTTOMPADDING', (0,0), (-1,-1), 8), 
-                                      ('LEFTPADDING', (0,0), (-1,-1), 15)]))
+                                      ('TOPPADDING', (0,0), (-1,-1), 10), 
+                                      ('BOTTOMPADDING', (0,0), (-1,-1), 10), 
+                                      ('LEFTPADDING', (0,0), (-1,-1), 20)]))
     story.append(title_table)
     story.append(Spacer(1, 20))
 
@@ -156,37 +169,40 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
                            ParagraphStyle('T', parent=styles['Normal'], fontSize=8, textColor=colors.HexColor("#666666"))))
     story.append(Spacer(1, 40))
 
-    # ========== 8. 签名 & 盖章（左下角，加调试日志）==========
+    # ========== 8. 签名 & 盖章（靠最左边）==========
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
     sig_path = os.path.join(BASE_DIR, "signature.png")
     stamp_path = os.path.join(BASE_DIR, "stamp.png")
     
-    # 调试：打印路径（看 Render Logs）
     print(f"[PDF Debug] BASE_DIR: {BASE_DIR}")
     print(f"[PDF Debug] sig_path exists: {os.path.exists(sig_path)}")
     print(f"[PDF Debug] stamp_path exists: {os.path.exists(stamp_path)}")
     
-    sig_elements = []
+    # 签名部分
+    sig_content = []
     if os.path.exists(sig_path):
-        sig_elements.append(RLImage(sig_path, width=150, height=75))
+        sig_content.append(RLImage(sig_path, width=120, height=60))
     else:
-        sig_elements.append(Paragraph("____________________", styles['Normal']))
+        sig_content.append(Paragraph("____________________", styles['Normal']))
     
-    sig_elements.append(Spacer(1, 5))
-    sig_elements.append(Paragraph("<b>CIVEXA CONSTRUCTION</b>", styles['Normal']))
-    sig_elements.append(Paragraph("Authorized Signature", 
+    sig_content.append(Spacer(1, 5))
+    sig_content.append(Paragraph("<b>CIVEXA CONSTRUCTION</b>", styles['Normal']))
+    sig_content.append(Paragraph("Authorized Signature", 
                                   ParagraphStyle('Sig', parent=styles['Normal'], fontSize=8, 
                                                 textColor=colors.HexColor("#666666"))))
-
+    
+    # 盖章部分
+    stamp_content = []
     if os.path.exists(stamp_path):
-        sig_elements.append(Spacer(1, -60))  # 盖章叠在签名上
-        sig_elements.append(RLImage(stamp_path, width=100, height=100))
-
-    # 签名表格：靠左，宽度 200
-    sig_table = Table([[sig_elements]], colWidths=[200])
+        stamp_content.append(Spacer(1, 20))
+        stamp_content.append(RLImage(stamp_path, width=80, height=80))
+    
+    # 两列布局，靠左
+    sig_table = Table([[sig_content, stamp_content]], colWidths=[150, 100])
     sig_table.setStyle(TableStyle([
         ('VALIGN', (0,0), (-1,-1), 'TOP'), 
         ('ALIGN', (0,0), (0,0), 'LEFT'),
+        ('ALIGN', (1,0), (1,0), 'LEFT'),
         ('LEFTPADDING', (0,0), (0,0), 0),
     ]))
     story.append(sig_table)
