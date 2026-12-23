@@ -78,7 +78,6 @@ MARKET_RATES = {
 }
 
 def market_based_quote(work_type: str, qty: float, cost: float = 0) -> str:
-    """市场价定价 + 成本底线校验。直接返回现成的 items_json 字符串。"""
     rate = MARKET_RATES.get(work_type)
     if not rate:
         if cost > 0:
@@ -162,7 +161,7 @@ def register_doc(doc_no: str, doc_type: str, client_name: str, total_amount: flo
     finally:
         if conn: conn.close()
 
-# ================= PDF 生成（专业版：签名 + 盖章）=================
+# ================= PDF 生成（专业版：蓝底白字抬头 + 签名盖章靠左）=================
 def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
                         subject: str, items_json: str, note_text: str,
                         original_price: float, discount_amount: float,
@@ -187,22 +186,35 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
 
     NAVY_BLUE = colors.HexColor("#1A365D")
 
-    # ========== 1. 公司抬头（居中）==========
-    story.append(Paragraph("<b><font size=22 color='#1A365D'>CIVEXA CONSTRUCTION</font></b>", 
-                           ParagraphStyle('CompanyTitle', parent=styles['Normal'], alignment=1, spaceAfter=8)))
-    story.append(Paragraph("CIDB Registered Contractor | Reg: 003666333-A<br/>"
-                          "48, Jalan Nuri 7/5, Kota Damansara, 47810 Petaling Jaya, Selangor<br/>"
-                          "Email: civexa2@gmail.com | Tel: 012-208 5595",
-                          ParagraphStyle('CompanyInfo', parent=styles['Normal'], alignment=1, fontSize=9, 
-                                        textColor=colors.HexColor("#666666"), spaceAfter=20)))
+    # ========== 1. 公司抬头（深蓝底白字，宽松间距）==========
+    header_data = [[
+        Paragraph("<b><font size=24 color='white'>CIVEXA CONSTRUCTION</font></b>", 
+                  ParagraphStyle('CompanyTitle', parent=styles['Normal'], alignment=1, spaceAfter=12))
+    ],[
+        Paragraph("<font size=9 color='white'>CIDB Registered Contractor | Reg: 003666333-A<br/>"
+                 "48, Jalan Nuri 7/5, Kota Damansara, 47810 Petaling Jaya, Selangor<br/>"
+                 "Email: civexa2@gmail.com | Tel: 012-208 5595</font>",
+                 ParagraphStyle('CompanyInfo', parent=styles['Normal'], alignment=1, leading=14))
+    ]]
+    header_table = Table(header_data, colWidths=[500])
+    header_table.setStyle(TableStyle([
+        ('BACKGROUND', (0,0), (-1,-1), NAVY_BLUE),
+        ('TEXTCOLOR', (0,0), (-1,-1), colors.white),
+        ('TOPPADDING', (0,0), (-1,-1), 22),
+        ('BOTTOMPADDING', (0,0), (-1,-1), 22),
+        ('LEFTPADDING', (0,0), (-1,-1), 20),
+        ('RIGHTPADDING', (0,0), (-1,-1), 20),
+    ]))
+    story.append(header_table)
+    story.append(Spacer(1, 30))
 
     # ========== 2. 单据标题（深蓝条）==========
     title_data = [[Paragraph(f"<b><font size=16 color='white'>{doc_type}</font></b>", styles['Normal'])]]
     title_table = Table(title_data, colWidths=[500])
     title_table.setStyle(TableStyle([('BACKGROUND', (0,0), (-1,-1), NAVY_BLUE), 
-                                      ('TOPPADDING', (0,0), (-1,-1), 8), 
-                                      ('BOTTOMPADDING', (0,0), (-1,-1), 8), 
-                                      ('LEFTPADDING', (0,0), (-1,-1), 15)]))
+                                      ('TOPPADDING', (0,0), (-1,-1), 10), 
+                                      ('BOTTOMPADDING', (0,0), (-1,-1), 10), 
+                                      ('LEFTPADDING', (0,0), (-1,-1), 20)]))
     story.append(title_table)
     story.append(Spacer(1, 20))
 
@@ -321,7 +333,7 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
                            ParagraphStyle('T', parent=styles['Normal'], fontSize=8, textColor=colors.HexColor("#666666"))))
     story.append(Spacer(1, 40))
 
-    # ========== 8. 签名 & 盖章（靠左，并排）==========
+    # ========== 8. 签名 & 盖章（靠最左边）==========
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
     sig_path = os.path.join(BASE_DIR, "signature.png")
     stamp_path = os.path.join(BASE_DIR, "stamp.png")
@@ -330,7 +342,6 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
     print(f"[PDF Debug] sig_path exists: {os.path.exists(sig_path)}")
     print(f"[PDF Debug] stamp_path exists: {os.path.exists(stamp_path)}")
     
-    # 签名部分（左列）
     sig_content = []
     if os.path.exists(sig_path):
         sig_content.append(RLImage(sig_path, width=120, height=60))
@@ -343,19 +354,17 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
                                   ParagraphStyle('Sig', parent=styles['Normal'], fontSize=8, 
                                                 textColor=colors.HexColor("#666666"))))
     
-    # 盖章部分（右列）
     stamp_content = []
     if os.path.exists(stamp_path):
         stamp_content.append(Spacer(1, 20))
         stamp_content.append(RLImage(stamp_path, width=80, height=80))
     
-    # 两列布局
     sig_table = Table([[sig_content, stamp_content]], colWidths=[150, 100])
     sig_table.setStyle(TableStyle([
         ('VALIGN', (0,0), (-1,-1), 'TOP'), 
         ('ALIGN', (0,0), (0,0), 'LEFT'),
         ('ALIGN', (1,0), (1,0), 'LEFT'),
-        ('LEFTPADDING', (0,0), (-1,-1), 0),
+        ('LEFTPADDING', (0,0), (0,0), 0),
     ]))
     story.append(sig_table)
 
@@ -385,7 +394,7 @@ AVAILABLE_FUNCTIONS = {
     "market_based_quote": market_based_quote,
 }
 
-# ================= 总指挥 =================
+# ================= 总指挥（app.py 要 import 这个，必须有！）=================
 def run_multi_agent_system(user_message: str, force_mode: str = None, force_action: str = None):
     mode_instruction = f"【模式锁定】doc_type 必须是 '{force_mode}'。" if force_mode else ""
     action_instruction = ""
