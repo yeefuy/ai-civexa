@@ -187,31 +187,26 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
 
     NAVY_BLUE = colors.HexColor("#1A365D")
 
-    # 1. 顶部深蓝条
-    header_data = [[
-        Paragraph("<b><font size=18 color='white'>CIVEXA CONSTRUCTION</font></b>", styles['Normal']),
-        Paragraph("<font size=8 color='white'>CIDB Registered Contractor | Reg: 003666333-A<br/>48, Jalan Nuri 7/5, Kota Damansara, 47810 PJ<br/>Email: civexa2@gmail.com | Tel: 012-208 5595</font>", styles['Normal'])
-    ]]
-    header_table = Table(header_data, colWidths=[200, 300])
-    header_table.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (-1,-1), NAVY_BLUE),
-        ('TEXTCOLOR', (0,0), (-1,-1), colors.white),
-        ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
-        ('TOPPADDING', (0,0), (-1,-1), 15),
-        ('BOTTOMPADDING', (0,0), (-1,-1), 15),
-        ('LEFTPADDING', (0,0), (-1,-1), 10),
-    ]))
-    story.append(header_table)
+    # ========== 1. 公司抬头（居中）==========
+    story.append(Paragraph("<b><font size=22 color='#1A365D'>CIVEXA CONSTRUCTION</font></b>", 
+                           ParagraphStyle('CompanyTitle', parent=styles['Normal'], alignment=1, spaceAfter=8)))
+    story.append(Paragraph("CIDB Registered Contractor | Reg: 003666333-A<br/>"
+                          "48, Jalan Nuri 7/5, Kota Damansara, 47810 Petaling Jaya, Selangor<br/>"
+                          "Email: civexa2@gmail.com | Tel: 012-208 5595",
+                          ParagraphStyle('CompanyInfo', parent=styles['Normal'], alignment=1, fontSize=9, 
+                                        textColor=colors.HexColor("#666666"), spaceAfter=20)))
+
+    # ========== 2. 单据标题（深蓝条）==========
+    title_data = [[Paragraph(f"<b><font size=16 color='white'>{doc_type}</font></b>", styles['Normal'])]]
+    title_table = Table(title_data, colWidths=[500])
+    title_table.setStyle(TableStyle([('BACKGROUND', (0,0), (-1,-1), NAVY_BLUE), 
+                                      ('TOPPADDING', (0,0), (-1,-1), 8), 
+                                      ('BOTTOMPADDING', (0,0), (-1,-1), 8), 
+                                      ('LEFTPADDING', (0,0), (-1,-1), 15)]))
+    story.append(title_table)
     story.append(Spacer(1, 20))
 
-    # 2. 单据标题
-    title_data = [[Paragraph(f"<b><font size=14 color='white'>{doc_type}</font></b>", styles['Normal'])]]
-    title_table = Table(title_data, colWidths=[500])
-    title_table.setStyle(TableStyle([('BACKGROUND', (0,0), (-1,-1), NAVY_BLUE), ('TOPPADDING', (0,0), (-1,-1), 5), ('BOTTOMPADDING', (0,0), (-1,-1), 5), ('LEFTPADDING', (0,0), (-1,-1), 10)]))
-    story.append(title_table)
-    story.append(Spacer(1, 15))
-
-    # 3. 信息区
+    # ========== 3. 信息区 ==========
     bill_to_lines = ["<b>BILL TO:</b>", f"<b>{client_name}</b>"]
     if client_address: bill_to_lines.append(client_address)
     if client_attn and client_attn.strip().lower() != client_name.strip().lower():
@@ -230,13 +225,14 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
     mt = Table(meta_data, colWidths=[250, 250])
     mt.setStyle(TableStyle([('VALIGN', (0,0), (-1,-1), 'TOP'), ('TOPPADDING', (0,0), (-1,-1), 5)]))
     story.append(mt)
-    story.append(Spacer(1, 15))
+    story.append(Spacer(1, 20))
 
-    # 4. SUBJECT
-    story.append(Paragraph(f"<b>SUBJECT:</b> {subject}", ParagraphStyle('Subj', parent=styles['Normal'], fontName='Helvetica-Bold', textColor=NAVY_BLUE)))
-    story.append(Spacer(1, 10))
+    # ========== 4. SUBJECT ==========
+    story.append(Paragraph(f"<b>SUBJECT:</b> {subject}", 
+                           ParagraphStyle('Subj', parent=styles['Normal'], fontName='Helvetica-Bold', 
+                                         textColor=NAVY_BLUE, spaceAfter=10)))
 
-    # 5. 表格
+    # ========== 5. 表格 ==========
     header_style = ParagraphStyle("TH", parent=styles['Normal'], fontName='Helvetica-Bold', textColor=colors.white, alignment=1)
     rows = [[
         Paragraph("<b>NO.</b>", header_style),
@@ -273,21 +269,25 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
         ('ROWBACKGROUNDS', (0,1), (-1,-1), [colors.white, colors.HexColor("#F9FAFB")]),
     ]))
     story.append(wt)
-    story.append(Spacer(1, 10))
+    story.append(Spacer(1, 15))
 
     if note_text:
-        story.append(Paragraph(f"<i>Note: {note_text}</i>", ParagraphStyle('Note', parent=styles['Normal'], fontSize=8, textColor=colors.HexColor("#666666"))))
+        story.append(Paragraph(f"<i>Note: {note_text}</i>", 
+                               ParagraphStyle('Note', parent=styles['Normal'], fontSize=8, 
+                                             textColor=colors.HexColor("#666666"))))
         story.append(Spacer(1, 15))
 
-    # 6. 价格汇总
+    # ========== 6. 价格汇总 ==========
     final_total = original_price if original_price > 0 else total
     calc_data = [
         [Paragraph("Original Price:", styles['Normal']), Paragraph(f"RM {final_total:,.2f}", ParagraphStyle('R', parent=styles['Normal'], alignment=2))],
     ]
     if discount_amount > 0:
-        calc_data.append([Paragraph("Loyal Customer Discount:", styles['Normal']), Paragraph(f"- RM {discount_amount:,.2f}", ParagraphStyle('R', parent=styles['Normal'], alignment=2))])
+        calc_data.append([Paragraph("Loyal Customer Discount:", styles['Normal']), 
+                         Paragraph(f"- RM {discount_amount:,.2f}", ParagraphStyle('R', parent=styles['Normal'], alignment=2))])
     
-    calc_data.append([Paragraph("SST (0%):", styles['Normal']), Paragraph("RM 0.00", ParagraphStyle('R', parent=styles['Normal'], alignment=2))])
+    calc_data.append([Paragraph("SST (0%):", styles['Normal']), 
+                     Paragraph("RM 0.00", ParagraphStyle('R', parent=styles['Normal'], alignment=2))])
     
     net_total = final_total - discount_amount
     calc_data.append([
@@ -304,42 +304,66 @@ def create_official_pdf(client_name: str, client_attn: str, doc_no: str,
         ('ALIGN', (1,0), (1,-1), 'RIGHT'),
     ]))
     story.append(ct)
-    story.append(Spacer(1, 20))
+    story.append(Spacer(1, 25))
 
-    # 7. 付款说明 & 条款
-    story.append(Paragraph("<b>PAYMENT INSTRUCTIONS</b>", ParagraphStyle('PH', parent=styles['Normal'], fontName='Helvetica-Bold', textColor=NAVY_BLUE)))
-    story.append(Paragraph(f"Due: {due_str} (Within 7 days)<br/>Bank: Maybank | A/C: CIVEXA CONSTRUCTION | No: 5142-0890-0031", styles['Normal']))
+    # ========== 7. 付款说明 & 条款 ==========
+    story.append(Paragraph("<b>PAYMENT INSTRUCTIONS</b>", 
+                           ParagraphStyle('PH', parent=styles['Normal'], fontName='Helvetica-Bold', 
+                                         textColor=NAVY_BLUE, spaceAfter=5)))
+    story.append(Paragraph(f"Due: {due_str} (Within 7 days)<br/>Bank: Maybank | A/C: CIVEXA CONSTRUCTION | No: 5142-0890-0031", 
+                           styles['Normal']))
     story.append(Spacer(1, 15))
     
-    story.append(Paragraph("<b>TERMS & CONDITIONS</b>", ParagraphStyle('TH', parent=styles['Normal'], fontName='Helvetica-Bold', textColor=NAVY_BLUE)))
-    story.append(Paragraph("Payment due within 7 days. Late payment may result in work suspension. All works completed as per agreed specifications.", ParagraphStyle('T', parent=styles['Normal'], fontSize=8, textColor=colors.HexColor("#666666"))))
-    story.append(Spacer(1, 30))
+    story.append(Paragraph("<b>TERMS & CONDITIONS</b>", 
+                           ParagraphStyle('TH', parent=styles['Normal'], fontName='Helvetica-Bold', 
+                                         textColor=NAVY_BLUE, spaceAfter=5)))
+    story.append(Paragraph("Payment due within 7 days. Late payment may result in work suspension. All works completed as per agreed specifications.", 
+                           ParagraphStyle('T', parent=styles['Normal'], fontSize=8, textColor=colors.HexColor("#666666"))))
+    story.append(Spacer(1, 40))
 
-    # 8. 签名 & 盖章（找不到图片就显示文字，绝不崩溃）
+    # ========== 8. 签名 & 盖章（靠左，并排）==========
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
     sig_path = os.path.join(BASE_DIR, "signature.png")
     stamp_path = os.path.join(BASE_DIR, "stamp.png")
     
-    sig_elements = []
-    if os.path.exists(sig_path):
-        sig_elements.append(RLImage(sig_path, width=120, height=60))
-    else:
-        sig_elements.append(Paragraph("____________________", styles['Normal']))
+    print(f"[PDF Debug] BASE_DIR: {BASE_DIR}")
+    print(f"[PDF Debug] sig_path exists: {os.path.exists(sig_path)}")
+    print(f"[PDF Debug] stamp_path exists: {os.path.exists(stamp_path)}")
     
-    sig_elements.append(Paragraph("<b>CIVEXA CONSTRUCTION</b>", styles['Normal']))
-    sig_elements.append(Paragraph("Authorized Signature", ParagraphStyle('Sig', parent=styles['Normal'], fontSize=8, textColor=colors.HexColor("#666666"))))
-
+    # 签名部分（左列）
+    sig_content = []
+    if os.path.exists(sig_path):
+        sig_content.append(RLImage(sig_path, width=120, height=60))
+    else:
+        sig_content.append(Paragraph("____________________", styles['Normal']))
+    
+    sig_content.append(Spacer(1, 5))
+    sig_content.append(Paragraph("<b>CIVEXA CONSTRUCTION</b>", styles['Normal']))
+    sig_content.append(Paragraph("Authorized Signature", 
+                                  ParagraphStyle('Sig', parent=styles['Normal'], fontSize=8, 
+                                                textColor=colors.HexColor("#666666"))))
+    
+    # 盖章部分（右列）
+    stamp_content = []
     if os.path.exists(stamp_path):
-        sig_elements.append(Spacer(1, -40))
-        sig_elements.append(RLImage(stamp_path, width=80, height=80))
-
-    sig_table = Table([[sig_elements]], colWidths=[200])
-    sig_table.setStyle(TableStyle([('VALIGN', (0,0), (-1,-1), 'TOP'), ('ALIGN', (0,0), (-1,-1), 'LEFT')]))
+        stamp_content.append(Spacer(1, 20))
+        stamp_content.append(RLImage(stamp_path, width=80, height=80))
+    
+    # 两列布局
+    sig_table = Table([[sig_content, stamp_content]], colWidths=[150, 100])
+    sig_table.setStyle(TableStyle([
+        ('VALIGN', (0,0), (-1,-1), 'TOP'), 
+        ('ALIGN', (0,0), (0,0), 'LEFT'),
+        ('ALIGN', (1,0), (1,0), 'LEFT'),
+        ('LEFTPADDING', (0,0), (-1,-1), 0),
+    ]))
     story.append(sig_table)
 
-    # 9. 页脚
-    story.append(Spacer(1, 40))
-    story.append(Paragraph("Thank You For Your Business! | CIVEXA CONSTRUCTION", ParagraphStyle('F', parent=styles['Normal'], fontSize=7, alignment=1, textColor=colors.HexColor("#999999"))))
+    # ========== 9. 页脚 ==========
+    story.append(Spacer(1, 30))
+    story.append(Paragraph("Thank You For Your Business! | CIVEXA CONSTRUCTION", 
+                           ParagraphStyle('F', parent=styles['Normal'], fontSize=7, 
+                                         alignment=1, textColor=colors.HexColor("#999999"))))
 
     doc.build(story)
     return filename
@@ -361,7 +385,7 @@ AVAILABLE_FUNCTIONS = {
     "market_based_quote": market_based_quote,
 }
 
-# ================= 总指挥（这个函数必须存在！）=================
+# ================= 总指挥 =================
 def run_multi_agent_system(user_message: str, force_mode: str = None, force_action: str = None):
     mode_instruction = f"【模式锁定】doc_type 必须是 '{force_mode}'。" if force_mode else ""
     action_instruction = ""
